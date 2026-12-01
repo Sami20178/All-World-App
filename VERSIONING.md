@@ -11,6 +11,17 @@ Die App-Versionen werden mit dem Frontend-Repository abgestimmt: [All-World-App-
 5. `Version 0.0.0.0` bis `Version 9.9.9.9`
 6. Danach `Version 0.0.0.0.0` und die fünfstellige Reihe fortsetzen.
 
+## Release-Audit 2026-12-01
+
+- Aktuelle Tag-/Release-Prüfung über GitHub: Frontend `Sami20178/All-World-App-Source-Code-` ohne Tags und Releases; Server `Sami20178/All-World-App` mit nur der unveränderten Legacy-Release [All World](https://github.com/Sami20178/All-World-App/releases/tag/All-World), Tag `All-World`, Asset `All-World-Splash.apk` (18.584 Byte); beide World-Team-Repositories ohne Tags und Releases.
+- Die Legacy-Release zählt nicht zur festgelegten Versionsfolge und wurde nicht umbenannt oder überschrieben.
+- Frontend-Main steht auf [49dd89c](https://github.com/Sami20178/All-World-App-Source-Code-/commit/49dd89c6c4b7bdc3168b9fcc9dbf604360c1800a); Frontend-Validierung #46721925295 und Main-Deploy/Live-Verify #46721925089 erfolgreich.
+- Team-Source-Main steht auf [8e177f8](https://github.com/World-Team/All-World-App-Source-Code-Team-repo/commit/8e177f897987365742c2c659e306df5e6e48b918). Der Android-Debug-Build #46721039647 war erfolgreich und erzeugte das temporäre Actions-Artefakt [15526558950](https://github.com/World-Team/All-World-App-Source-Code-Team-repo/actions/runs/46721039647); 72.886 Byte, Ablauf 31.12.2026. Keine echte Geräteinstallation und kein Release-Asset.
+- Es wurde keine App-Version vergeben. Nächster unvergebener Kandidat bleibt **First Classic 0.0.0.0**. Kein Release, kein Tag und keine APK-Veröffentlichung.
+- Das Release-Gate bleibt geschlossen, bis eine aktuelle Android-APK gebaut, Integrität/Signatur geprüft, als echtes Release-Asset bereitgestellt und auf realer Hardware mit Kernfunktionen getestet wurde. Fire OS bleibt separat ungeprüft.
+
+
+
 ## First Classic 0.0.0.0
 
 - Zweck: erste gemeinsame App-/Server-Versionslinie.
