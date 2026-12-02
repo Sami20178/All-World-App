@@ -11,6 +11,14 @@ Die App-Versionen werden mit dem Frontend-Repository abgestimmt: [All-World-App-
 5. `Version 0.0.0.0` bis `Version 9.9.9.9`
 6. Danach `Version 0.0.0.0.0` und die fünfstellige Reihe fortsetzen.
 
+## Release-Audit 2026-12-02
+
+- Server-Main bleibt auf [3b810cc](https://github.com/Sami20178/All-World-App/commit/3b810cc72a68a3d840bea7ef17ffdd41c6d433ea); der Commit änderte ausschließlich das Versionsregister. Node-Validierung [#46722550148](https://github.com/Sami20178/All-World-App/actions/runs/46722550148), API-CI [#46722550130](https://github.com/Sami20178/All-World-App/actions/runs/46722550130) und geplanter API-/OAuth-/MCP-Smoke [#46794723983](https://github.com/Sami20178/All-World-App/actions/runs/46794723983) am 02.12. erfolgreich.
+- Server-Upstream und Team-Server bestanden ihre jeweiligen geplanten Smokes [#46794723983](https://github.com/Sami20178/All-World-App/actions/runs/46794723983) und [#46794749301](https://github.com/World-Team/All-World-App-Team-Place/actions/runs/46794749301).
+- `server.js`, `package.json` und `cloudflare-auth/schema.sql` sind zwischen Upstream und Team per Blob-SHA identisch. `cloudflare-auth/worker.mjs` bleibt abweichend; keine blinde Übernahme.
+- Tag-/Release-Stand unverändert: nur Legacy-Release `All World` / Tag `All-World`; sie zählt nicht zur festgelegten Versionsreihe. Keine neue App-Version, kein Server-Release und kein Tag.
+- Nächster gemeinsamer Kandidat bleibt **First Classic 0.0.0.0**. APK/AAB sind App-Artefakte und gehören nicht als Server-Binaries in dieses Repository.
+
 ## Release-Audit 2026-12-01
 
 - Aktuelle Tag-/Release-Prüfung über GitHub: Frontend `Sami20178/All-World-App-Source-Code-` ohne Tags und Releases; Server `Sami20178/All-World-App` mit nur der unveränderten Legacy-Release [All World](https://github.com/Sami20178/All-World-App/releases/tag/All-World), Tag `All-World`, Asset `All-World-Splash.apk` (18.584 Byte); beide World-Team-Repositories ohne Tags und Releases.
