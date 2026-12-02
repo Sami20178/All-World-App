@@ -11,6 +11,12 @@ Die App-Versionen werden mit dem Frontend-Repository abgestimmt: [All-World-App-
 5. `Version 0.0.0.0` bis `Version 9.9.9.9`
 6. Danach `Version 0.0.0.0.0` und die fünfstellige Reihe fortsetzen.
 
+## Release-Audit 2026-12-02, 19:49 CET
+
+- Aktueller Server-Main vor diesem Dokumentationsnachtrag: [2d8e930](https://github.com/Sami20178/All-World-App/commit/2d8e930bbc417eef74113dc2ac4d215fd661b509). Für diesen docs-only Commit wurde kein neuer Actions-Run zurückgegeben. Die letzten erfolgreichen Node-/API-/HTTPS-OAuth-MCP-Prüfungen bleiben #46938502788, #46938503021 und #46938502784 auf dem Code-Commit 9a44320; sie validieren den nachfolgenden Dokumentationscommit nicht erneut.
+- Upstream-/Team-Dateivergleich bleibt: `server.js`, `package.json`, `cloudflare-auth/schema.sql` identisch; `cloudflare-auth/worker.mjs` unterschiedlich. Keine blinde Übernahme.
+- Keine neue App-Version, kein neuer Tag und kein Server-Release. Nächster Kandidat **First Classic 0.0.0.0**.
+
 ## Release-Audit 2026-12-02, 19:34 CET
 
 - Server-Main ist [9a44320](https://github.com/Sami20178/All-World-App/commit/9a44320b3648748912450e7096f8eb2bef5c67b5); geändert wurde ausschließlich `VERSIONING.md`. Node-Validierung [#46938502788](https://github.com/Sami20178/All-World-App/actions/runs/46938502788), API-CI [#46938503021](https://github.com/Sami20178/All-World-App/actions/runs/46938503021) und der HTTPS-/OAuth-PKCE-/MCP-/Auth-Worker-Smoke [#46938502784](https://github.com/Sami20178/All-World-App/actions/runs/46938502784) waren erfolgreich.
