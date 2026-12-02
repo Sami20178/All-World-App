@@ -11,6 +11,13 @@ Die App-Versionen werden mit dem Frontend-Repository abgestimmt: [All-World-App-
 5. `Version 0.0.0.0` bis `Version 9.9.9.9`
 6. Danach `Version 0.0.0.0.0` und die fünfstellige Reihe fortsetzen.
 
+## Release-Audit 2026-12-02, 19:34 CET
+
+- Server-Main ist [9a44320](https://github.com/Sami20178/All-World-App/commit/9a44320b3648748912450e7096f8eb2bef5c67b5); geändert wurde ausschließlich `VERSIONING.md`. Node-Validierung [#46938502788](https://github.com/Sami20178/All-World-App/actions/runs/46938502788), API-CI [#46938503021](https://github.com/Sami20178/All-World-App/actions/runs/46938503021) und der HTTPS-/OAuth-PKCE-/MCP-/Auth-Worker-Smoke [#46938502784](https://github.com/Sami20178/All-World-App/actions/runs/46938502784) waren erfolgreich.
+- Der Abgleich mit `World-Team/All-World-App-Team-Place` bestätigt identische Blob-SHAs für `server.js` (`cfcd520f…`), `package.json` (`44a4d726…`) und `cloudflare-auth/schema.sql` (`cc7ae36d…`). `cloudflare-auth/worker.mjs` unterscheidet sich (Upstream `403c98c0…`, Team `03a761d5…`); wegen der Auth-/KDF-/Schema-Differenz wurde keine blinde Übernahme vorgenommen.
+- Es gibt weiterhin nur die Legacy-Release `All World` / Tag `All-World`; sie zählt nicht zur neuen Versionsfolge. Keine neue App-Version, kein neuer Tag und kein Server-Release.
+- Gemeinsamer nächster Kandidat bleibt **First Classic 0.0.0.0**. APK/AAB sind App-Artefakte und gehören nicht als Server-Binaries in dieses Repository.
+
 ## Release-Audit 2026-12-02
 
 - Server-Main bleibt auf [3b810cc](https://github.com/Sami20178/All-World-App/commit/3b810cc72a68a3d840bea7ef17ffdd41c6d433ea); der Commit änderte ausschließlich das Versionsregister. Node-Validierung [#46722550148](https://github.com/Sami20178/All-World-App/actions/runs/46722550148), API-CI [#46722550130](https://github.com/Sami20178/All-World-App/actions/runs/46722550130) und geplanter API-/OAuth-/MCP-Smoke [#46794723983](https://github.com/Sami20178/All-World-App/actions/runs/46794723983) am 02.12. erfolgreich.
