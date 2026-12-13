@@ -1,4 +1,5 @@
 import { handleMessengerRoute } from "./messenger.mjs";
+import { handleNotificationsRoute } from "./notifications.mjs";
 
 const COOKIE_NAME = "allworld.sid";
 const SESSION_TTL = 7 * 24 * 60 * 60 * 1000;
@@ -792,7 +793,7 @@ async function handle(request, env) {
   let authStage = "route";
   const url = new URL(request.url);
   const path = url.pathname;
-  const authPath = path.startsWith("/api/auth/") || path.startsWith("/api/messenger/") || path.startsWith("/api/owner/") || path === "/api/account" || path.startsWith("/api/account/") || path === "/api/health" || path === "/api/ready";
+  const authPath = path.startsWith("/api/auth/") || path.startsWith("/api/messenger/") || path.startsWith("/api/notifications/") || path.startsWith("/api/owner/") || path === "/api/account" || path.startsWith("/api/account/") || path === "/api/health" || path === "/api/ready";
   if (!authPath) return json(request, env, { error: "API-Endpunkt nicht gefunden." }, 404);
 
   if (request.method === "OPTIONS") {
@@ -929,6 +930,16 @@ async function handle(request, env) {
       }
       return json(request, env, { error: "Unbekannte Owner-Aktion." }, 400);
     }
+    if (path.startsWith("/api/notifications/")) {
+      const required = await requireSession(request, env);
+      if (required.response) return required.response;
+      const notificationResponse = await handleNotificationsRoute({
+        request, env, db, session: required.session,
+        consumeRateLimit, readJson, json, crypto
+      });
+      if (notificationResponse) return notificationResponse;
+    }
+
     if (path.startsWith("/api/messenger/")) {
       const required = await requireSession(request, env);
       if (required.response) return required.response;
