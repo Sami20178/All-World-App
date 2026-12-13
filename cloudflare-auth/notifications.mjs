@@ -64,7 +64,7 @@ export async function handleNotificationsRoute({request, env, db, session, consu
         profile = {};
       }
       const avatar = typeof profile.avatar === "string" &&
-        /^data:image\\/(png|jpeg|jpg|webp|gif);base64,/i.test(profile.avatar) &&
+        /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(profile.avatar) &&
         profile.avatar.length <= 1500000
           ? profile.avatar
           : null;
