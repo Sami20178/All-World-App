@@ -141,17 +141,13 @@ async function ensureSchema(db) {
   } catch (error) {
     if (!String(error && error.message || error).toLowerCase().includes("duplicate column")) throw error;
   }
-  let addedAccountNumber = false;
   try {
     await db.prepare("ALTER TABLE users ADD COLUMN account_number INTEGER").run();
-    addedAccountNumber = true;
   } catch (error) {
     if (!String(error && error.message || error).toLowerCase().includes("duplicate column")) throw error;
   }
-  if (addedAccountNumber) {
-    await db.prepare("UPDATE users SET account_number=CASE username_normalized WHEN 'sami' THEN 0 WHEN 'yassin' THEN 1 WHEN 'test' THEN 2 ELSE 3 + (SELECT COUNT(*) FROM users AS earlier WHERE earlier.username_normalized NOT IN ('sami','yassin','test') AND (earlier.created_at < users.created_at OR (earlier.created_at = users.created_at AND earlier.id < users.id))) END").run();
-    await db.prepare("UPDATE users SET role=CASE account_number WHEN 0 THEN 'owner' WHEN 1 THEN 'admin_star_plus' ELSE CASE WHEN role IN ('owner','admin_star_plus') THEN 'member' ELSE role END END").run();
-  }
+  await db.prepare("UPDATE users SET account_number=CASE username_normalized WHEN 'sami' THEN 0 WHEN 'yassin' THEN 1 WHEN 'test' THEN 2 ELSE 3 + (SELECT COUNT(*) FROM users AS earlier WHERE earlier.account_number IS NULL AND earlier.username_normalized NOT IN ('sami','yassin','test') AND (earlier.created_at < users.created_at OR (earlier.created_at = users.created_at AND earlier.id < users.id))) END WHERE account_number IS NULL").run();
+  await db.prepare("UPDATE users SET role=CASE account_number WHEN 0 THEN 'owner' WHEN 1 THEN 'admin_star_plus' ELSE CASE WHEN role IN ('owner','admin_star_plus') THEN 'member' ELSE role END END WHERE account_number IS NOT NULL").run();
   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS users_account_number_idx ON users(account_number)").run();
   await db.prepare("INSERT OR IGNORE INTO account_id_sequence(id,next_value) SELECT 1, MAX(3, COALESCE(MAX(account_number)+1,3)) FROM users").run();
   await db.prepare("UPDATE account_id_sequence SET next_value=MAX(next_value, (SELECT COALESCE(MAX(account_number)+1,3) FROM users)) WHERE id=1").run();
