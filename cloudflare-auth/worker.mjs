@@ -153,13 +153,9 @@ async function ensureSchema(db) {
   await db.prepare("UPDATE account_id_sequence SET next_value=MAX(next_value, (SELECT COALESCE(MAX(account_number)+1,3) FROM users)) WHERE id=1").run();
 }
 
-async function allocateAccountNumber(db, username) {
-  const normalized = String(username || "").trim().toLowerCase();
-  const reserved = normalized === "sami" ? 0 : normalized === "yassin" ? 1 : normalized === "test" ? 2 : null;
-  if (reserved !== null) {
-    const existing = await db.prepare("SELECT id FROM users WHERE account_number=?").bind(reserved).first();
-    if (!existing) return reserved;
-  }
+async function allocateAccountNumber(db) {
+  // Reserved IDs 0–2 are assigned only during the one-time migration of
+  // existing trusted accounts. New registrations can never claim them by name.
   const row = await db.prepare("UPDATE account_id_sequence SET next_value=next_value+1 WHERE id=1 RETURNING next_value-1 AS account_number").first();
   if (!row || !Number.isInteger(Number(row.account_number))) throw new Error("account_id_allocation_failed");
   return Number(row.account_number);
@@ -754,7 +750,7 @@ async function handleOAuthCallback(request, env, db, slug) {
         password_hash: await hashPassword(randomToken(48)),
         created_at: new Date().toISOString()
       };
-      user.account_number = await allocateAccountNumber(db, username);
+      user.account_number = await allocateAccountNumber(db);
       user.role = user.account_number === 0 ? "owner" : user.account_number === 1 ? "admin_star_plus" : "member";
       await db.prepare("INSERT INTO users(id,username,username_normalized,email,email_normalized,password_hash,created_at,account_number,role) VALUES(?,?,?,?,?,?,?,?,?)")
         .bind(user.id, user.username, user.username_normalized, user.email, user.email_normalized, user.password_hash, user.created_at, user.account_number, user.role).run();
@@ -881,7 +877,7 @@ async function handle(request, env) {
         password_hash: await hashPassword(password),
         created_at: new Date().toISOString()
       };
-      user.account_number = await allocateAccountNumber(db, username);
+      user.account_number = await allocateAccountNumber(db);
       user.role = user.account_number === 0 ? "owner" : user.account_number === 1 ? "admin_star_plus" : "member";
       authStage = "register.database_insert";
       try {
