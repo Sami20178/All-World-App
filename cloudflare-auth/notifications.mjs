@@ -47,9 +47,48 @@ export async function handleNotificationsRoute({request, env, db, session, consu
     const now = Date.now();
     await db.prepare("UPDATE notifications SET status='queued' WHERE recipient_user_id=? AND status='scheduled' AND scheduled_at IS NOT NULL AND scheduled_at<=?")
       .bind(user.id,now).run();
-    const rows = await db.prepare("SELECT id,title,message,payload_json,scheduled_at,expires_at,status,created_at FROM notifications WHERE recipient_user_id=? AND status='queued' AND (scheduled_at IS NULL OR scheduled_at<=?) AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at ASC LIMIT 100")
-      .bind(user.id,now,now).all();
-    return json(request,env,{notifications:(rows.results||[]).map(row=>({...row,payload:JSON.parse(row.payload_json)}))});
+    const rows = await db.prepare(
+      "SELECT n.id,n.title,n.message,n.payload_json,n.scheduled_at,n.expires_at,n.status,n.created_at," +
+      "sender.id AS sender_id,sender.username AS sender_name,sender.account_number AS sender_account_id," +
+      "(SELECT data_json FROM user_data WHERE user_id=sender.id AND type='profile' ORDER BY updated_at DESC LIMIT 1) AS sender_profile_json " +
+      "FROM notifications n JOIN users sender ON sender.id=n.created_by " +
+      "WHERE n.recipient_user_id=? AND n.status='queued' AND (n.scheduled_at IS NULL OR n.scheduled_at<=?) " +
+      "AND (n.expires_at IS NULL OR n.expires_at>?) ORDER BY n.created_at ASC LIMIT 100"
+    ).bind(user.id,now,now).all();
+
+    const notifications = (rows.results||[]).map(row => {
+      let profile = {};
+      try {
+        profile = row.sender_profile_json ? JSON.parse(row.sender_profile_json) : {};
+      } catch {
+        profile = {};
+      }
+      const avatar = typeof profile.avatar === "string" &&
+        /^data:image\\/(png|jpeg|jpg|webp|gif);base64,/i.test(profile.avatar) &&
+        profile.avatar.length <= 1500000
+          ? profile.avatar
+          : null;
+      const payload = JSON.parse(row.payload_json || "{}");
+      payload.senderName = row.sender_name || "All World";
+      payload.senderId = row.sender_id;
+      payload.senderAccountId = row.sender_account_id == null ? null : Number(row.sender_account_id);
+      if (avatar) payload.senderAvatar = avatar;
+      return {
+        id: row.id,
+        title: row.title,
+        message: row.message,
+        scheduled_at: row.scheduled_at,
+        expires_at: row.expires_at,
+        status: row.status,
+        created_at: row.created_at,
+        senderId: row.sender_id,
+        senderName: row.sender_name || "All World",
+        senderAccountId: row.sender_account_id == null ? null : Number(row.sender_account_id),
+        senderAvatar: avatar,
+        payload
+      };
+    });
+    return json(request,env,{notifications});
   }
 
   if (request.method === "POST" && path === "/api/notifications/ack") {
