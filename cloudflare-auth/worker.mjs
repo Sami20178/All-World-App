@@ -9,7 +9,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DUMMY_HASH = "pbkdf2$100000$YWFhYWFhYWFhYWFhYWFhYQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 const SCHEMA = [
-  "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT NOT NULL, username_normalized TEXT NOT NULL UNIQUE, email TEXT, email_normalized TEXT, password_hash TEXT NOT NULL, created_at TEXT NOT NULL, account_number INTEGER UNIQUE)",
+  "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT NOT NULL, username_normalized TEXT NOT NULL UNIQUE, email TEXT, email_normalized TEXT, password_hash TEXT NOT NULL, created_at TEXT NOT NULL, account_number INTEGER UNIQUE, banned_until INTEGER, permanent_ban INTEGER NOT NULL DEFAULT 0, ban_reason TEXT)",
   "CREATE UNIQUE INDEX IF NOT EXISTS users_email_normalized_idx ON users(email_normalized) WHERE email_normalized IS NOT NULL",
   "CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS account_id_sequence (id INTEGER PRIMARY KEY CHECK(id=1), next_value INTEGER NOT NULL)",
@@ -146,6 +146,10 @@ async function ensureSchema(db) {
   } catch (error) {
     if (!String(error && error.message || error).toLowerCase().includes("duplicate column")) throw error;
   }
+  for (const [column, definition] of [["banned_until", "INTEGER"], ["permanent_ban", "INTEGER NOT NULL DEFAULT 0"], ["ban_reason", "TEXT"]]) {
+    try { await db.prepare(`ALTER TABLE users ADD COLUMN ${column} ${definition}`).run(); }
+    catch (error) { if (!String(error && error.message || error).toLowerCase().includes("duplicate column")) throw error; }
+  }
   await db.prepare("UPDATE users SET account_number=CASE username_normalized WHEN 'sami' THEN 0 WHEN 'yassin' THEN 1 WHEN 'test' THEN 2 ELSE 3 + (SELECT COUNT(*) FROM users AS earlier WHERE earlier.account_number IS NULL AND earlier.username_normalized NOT IN ('sami','yassin','test') AND (earlier.created_at < users.created_at OR (earlier.created_at = users.created_at AND earlier.id < users.id))) END WHERE account_number IS NULL").run();
   await db.prepare("UPDATE users SET role=CASE account_number WHEN 0 THEN 'owner' WHEN 1 THEN 'admin_star_plus' END WHERE account_number IN (0,1)").run();
   await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS users_account_number_idx ON users(account_number)").run();
@@ -250,11 +254,15 @@ async function currentSession(request, env) {
   if (!token) return null;
   const tokenHash = await sha256(token);
   const row = await env.AUTH_DB.prepare(
-    "SELECT s.token_hash, s.expires_at, u.id, u.username, u.email, u.email_normalized, u.password_hash, u.role, u.account_number, u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?"
+    "SELECT s.token_hash, s.expires_at, u.id, u.username, u.email, u.email_normalized, u.password_hash, u.role, u.account_number, u.created_at, u.banned_until, u.permanent_ban FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?"
   ).bind(tokenHash).first();
   if (!row) return null;
   if (row.expires_at <= Date.now()) {
     await env.AUTH_DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(tokenHash).run();
+    return null;
+  }
+  if (Number(row.permanent_ban) === 1 || (row.banned_until && Number(row.banned_until) > Date.now())) {
+    await env.AUTH_DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(row.id).run();
     return null;
   }
   return { user: row, tokenHash };
@@ -767,8 +775,11 @@ async function handleOAuthCallback(request, env, db, slug) {
       }
     }
 
-    const linkedUser = await db.prepare("SELECT id FROM users WHERE id=?").bind(userId).first();
+    const linkedUser = await db.prepare("SELECT id,banned_until,permanent_ban FROM users WHERE id=?").bind(userId).first();
     if (!linkedUser) return oauthRedirect(env, { oauth_error: "login_failed" }, [clearStateCookie]);
+    if (Number(linkedUser.permanent_ban) === 1 || (linkedUser.banned_until && Number(linkedUser.banned_until) > Date.now())) {
+      return oauthRedirect(env, { oauth_error: "account_banned" }, [clearStateCookie]);
+    }
     await revokeCurrentSession(request, env);
     const token = await createSession(env, userId);
     return oauthRedirect(env, { oauth: "success", provider: slug }, [clearStateCookie, sessionCookie(token)]);
@@ -824,7 +835,7 @@ async function handle(request, env) {
       }
       const now = Date.now();
       const rows = await db.prepare(
-        "SELECT u.id,u.username,u.email,u.role,u.account_number,u.created_at," +
+        "SELECT u.id,u.username,u.email,u.role,u.account_number,u.created_at,u.banned_until,u.permanent_ban,u.ban_reason," +
         "(SELECT COUNT(*) FROM user_data d WHERE d.user_id=u.id) AS data_count," +
         "(SELECT COUNT(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at>?) AS active_sessions," +
         "(SELECT COUNT(*) FROM account_links l WHERE l.user_id=u.id OR l.linked_user_id=u.id) AS linked_accounts " +
@@ -838,7 +849,10 @@ async function handle(request, env) {
         createdAt: row.created_at,
         savedDataCount: Number(row.data_count || 0),
         activeSessions: Number(row.active_sessions || 0),
-        linkedAccounts: Number(row.linked_accounts || 0)
+        linkedAccounts: Number(row.linked_accounts || 0),
+        banStatus: Number(row.permanent_ban) === 1 ? "permanent" : (row.banned_until && Number(row.banned_until) > now ? "temporary" : "active"),
+        bannedUntil: row.banned_until ? Number(row.banned_until) : null,
+        banReason: row.ban_reason || null
       }));
       return json(request, env, {
         stats: {
@@ -850,6 +864,55 @@ async function handle(request, env) {
       });
     }
 
+
+    if (request.method === "POST" && path === "/api/owner/accounts/action") {
+      const required = await requireSession(request, env);
+      if (required.response) return required.response;
+      if (Number(required.session.user.account_number) !== 0) return json(request, env, { error: "Nur der Owner (Account ID 0) darf Accounts verwalten." }, 403);
+      let body;
+      try { body = await readJson(request); } catch { return json(request, env, { error: "Ungültiges JSON." }, 400); }
+      const accountId = Number(body.accountId), action = typeof body.action === "string" ? body.action : "";
+      if (!Number.isSafeInteger(accountId) || accountId < 1) return json(request, env, { error: "Ungültige Account-ID. Der Owner-Account ist geschützt." }, 400);
+      const target = await db.prepare("SELECT id,username FROM users WHERE account_number=?").bind(accountId).first();
+      if (!target) return json(request, env, { error: "Account nicht gefunden." }, 404);
+      const reason = typeof body.reason === "string" ? body.reason.trim().slice(0,200) : "Durch Owner gesperrt";
+      const now = Date.now();
+      if (action === "temporary_ban") {
+        const days = Number(body.durationDays);
+        if (!Number.isInteger(days) || days < 1 || days > 3650) return json(request, env, { error: "Die Sperrdauer muss zwischen 1 und 3650 Tagen liegen." }, 400);
+        const until = now + days * 86400000;
+        await db.batch([
+          db.prepare("UPDATE users SET banned_until=?,permanent_ban=0,ban_reason=? WHERE id=?").bind(until,reason,target.id),
+          db.prepare("DELETE FROM sessions WHERE user_id=?").bind(target.id)
+        ]);
+        return json(request, env, { ok: true, action, accountId, bannedUntil: until });
+      }
+      if (action === "permanent_ban") {
+        await db.batch([
+          db.prepare("UPDATE users SET banned_until=NULL,permanent_ban=1,ban_reason=? WHERE id=?").bind(reason,target.id),
+          db.prepare("DELETE FROM sessions WHERE user_id=?").bind(target.id)
+        ]);
+        return json(request, env, { ok: true, action, accountId });
+      }
+      if (action === "unban") {
+        await db.prepare("UPDATE users SET banned_until=NULL,permanent_ban=0,ban_reason=NULL WHERE id=?").bind(target.id).run();
+        return json(request, env, { ok: true, action, accountId });
+      }
+      if (action === "delete") {
+        const id = target.id;
+        await db.batch([
+          db.prepare("UPDATE messenger_conversations SET created_by=(SELECT p.user_id FROM messenger_participants p WHERE p.conversation_id=messenger_conversations.id AND p.user_id<>? ORDER BY p.joined_at ASC,p.user_id ASC LIMIT 1) WHERE created_by=? AND EXISTS(SELECT 1 FROM messenger_participants p WHERE p.conversation_id=messenger_conversations.id AND p.user_id<>?)").bind(id,id,id),
+          db.prepare("DELETE FROM messenger_conversations WHERE created_by=?").bind(id),
+          db.prepare("DELETE FROM user_data WHERE user_id=?").bind(id),
+          db.prepare("DELETE FROM account_links WHERE user_id=? OR linked_user_id=?").bind(id,id),
+          db.prepare("DELETE FROM oauth_identities WHERE user_id=?").bind(id),
+          db.prepare("DELETE FROM sessions WHERE user_id=?").bind(id),
+          db.prepare("DELETE FROM users WHERE id=?").bind(id)
+        ]);
+        return json(request, env, { ok: true, action, accountId, deleted: true });
+      }
+      return json(request, env, { error: "Unbekannte Owner-Aktion." }, 400);
+    }
     if (path.startsWith("/api/messenger/")) {
       const required = await requireSession(request, env);
       if (required.response) return required.response;
@@ -952,11 +1015,14 @@ async function handle(request, env) {
       authStage = "login.user_lookup";
       const normalized = identifier.toLowerCase();
       const user = await db.prepare(
-        "SELECT id,username,username_normalized,email,email_normalized,password_hash,role,account_number,created_at FROM users WHERE username_normalized=? OR email_normalized=? LIMIT 1"
+        "SELECT id,username,username_normalized,email,email_normalized,password_hash,role,account_number,created_at,banned_until,permanent_ban FROM users WHERE username_normalized=? OR email_normalized=? LIMIT 1"
       ).bind(normalized, normalized).first();
       authStage = "login.password_verify";
       const passwordOk = await verifyPassword(password, user ? user.password_hash : DUMMY_HASH);
       if (!user || !passwordOk) return json(request, env, { error: "Benutzername/E-Mail oder Passwort ist falsch." }, 401);
+      if (Number(user.permanent_ban) === 1 || (user.banned_until && Number(user.banned_until) > Date.now())) {
+        return json(request, env, { error: "Dieses Konto ist derzeit gesperrt. Wende dich an den All-World-Support oder den Owner." }, 403);
+      }
       await revokeCurrentSession(request, env);
       const token = await createSession(env, user.id);
       return json(request, env, { user: publicUser(user) }, 200, { "Set-Cookie": sessionCookie(token) });
