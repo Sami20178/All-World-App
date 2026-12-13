@@ -975,7 +975,7 @@ async function handle(request, env) {
       if (!linkIpAllowed || !linkIdentityAllowed) {
         return json(request, env, { error: "Zu viele Versuche. Bitte warte 15 Minuten." }, 429, { "Retry-After": "900" });
       }
-      const target = await db.prepare("SELECT id,username,email,password_hash,role,created_at FROM users WHERE username_normalized=?")
+      const target = await db.prepare("SELECT id,username,email,password_hash,role,account_number,created_at FROM users WHERE username_normalized=?")
         .bind(username.toLowerCase()).first();
       const passwordOk = await verifyPassword(password, target ? target.password_hash : DUMMY_HASH);
       if (!target || !passwordOk) return json(request, env, { error: "Kontodaten stimmen nicht. Bestätige das andere Konto mit seinem Passwort." }, 401);
@@ -997,7 +997,7 @@ async function handle(request, env) {
       const accountId = typeof body.accountId === "string" ? body.accountId : "";
       const allowed = await db.prepare("SELECT 1 AS ok FROM account_links WHERE user_id=? AND linked_user_id=?")
         .bind(required.session.user.id, accountId).first();
-      const target = allowed ? await db.prepare("SELECT id,username,email,role,created_at FROM users WHERE id=?").bind(accountId).first() : null;
+      const target = allowed ? await db.prepare("SELECT id,username,email,role,account_number,created_at FROM users WHERE id=?").bind(accountId).first() : null;
       if (!target) return json(request, env, { error: "Dieses Konto ist nicht mit deinem aktiven Konto verbunden." }, 403);
       await db.prepare("DELETE FROM sessions WHERE token_hash=?").bind(required.session.tokenHash).run();
       const token = await createSession(env, target.id);
