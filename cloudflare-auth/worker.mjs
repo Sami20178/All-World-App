@@ -878,9 +878,25 @@ async function handle(request, env) {
       const reason = typeof body.reason === "string" ? body.reason.trim().slice(0,200) : "Durch Owner gesperrt";
       const now = Date.now();
       if (action === "temporary_ban") {
-        const days = Number(body.durationDays);
-        if (!Number.isInteger(days) || days < 1 || days > 3650) return json(request, env, { error: "Die Sperrdauer muss zwischen 1 und 3650 Tagen liegen." }, 400);
-        const until = now + days * 86400000;
+        const value = Number(body.durationValue);
+        const unit = typeof body.durationUnit === "string" ? body.durationUnit : "";
+        const unitMilliseconds = {
+          seconds: 1000,
+          minutes: 60 * 1000,
+          hours: 60 * 60 * 1000,
+          days: 24 * 60 * 60 * 1000,
+          weeks: 7 * 24 * 60 * 60 * 1000,
+          months: 30 * 24 * 60 * 60 * 1000,
+          years: 365 * 24 * 60 * 60 * 1000
+        };
+        if (!Number.isSafeInteger(value) || value < 1 || !unitMilliseconds[unit]) {
+          return json(request, env, { error: "Ungültige Sperrdauer oder Zeiteinheit." }, 400);
+        }
+        const durationMs = value * unitMilliseconds[unit];
+        if (!Number.isSafeInteger(durationMs) || durationMs > 3650 * 24 * 60 * 60 * 1000) {
+          return json(request, env, { error: "Die Sperrdauer darf höchstens 10 Jahre betragen." }, 400);
+        }
+        const until = now + durationMs;
         await db.batch([
           db.prepare("UPDATE users SET banned_until=?,permanent_ban=0,ban_reason=? WHERE id=?").bind(until,reason,target.id),
           db.prepare("DELETE FROM sessions WHERE user_id=?").bind(target.id)
