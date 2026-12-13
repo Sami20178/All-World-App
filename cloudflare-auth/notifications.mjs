@@ -19,11 +19,29 @@ function safeText(value, max) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
+export async function queueNotificationEvent({db,crypto,senderId,recipientId,title,message,payload}) {
+  await ensureNotificationSchema(db);
+  const now=Date.now();
+  await db.prepare("INSERT INTO notifications(id,created_by,recipient_user_id,title,message,payload_json,audience,scheduled_at,expires_at,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(crypto.randomUUID(),senderId,recipientId,String(title).slice(0,120),String(message).slice(0,4000),JSON.stringify(payload||{}),"single",null,null,"queued",now).run();
+}
+
 export async function handleNotificationsRoute({request, env, db, session, consumeRateLimit, readJson, json, crypto}) {
   const path = new URL(request.url).pathname;
   if (!path.startsWith("/api/notifications/")) return null;
   await ensureNotificationSchema(db);
   const user = session.user;
+
+  if (request.method === "GET" && path === "/api/notifications/config") {
+    return json(request,env,{
+      configVersion:1,
+      pollIntervalSeconds:30,
+      types:[...TYPES],
+      channels:[...CHANNELS],
+      events:["message","friend_request","incoming_call","missed_call","account_event","mention"],
+      capabilities:{genericPayloads:true,serverConfigSync:true,pushProvider:"none",backgroundPolling:true}
+    });
+  }
 
   if (request.method === "GET" && path === "/api/notifications/inbox") {
     const rows = await db.prepare("SELECT id,title,message,payload_json,scheduled_at,expires_at,status,created_at FROM notifications WHERE recipient_user_id=? AND (scheduled_at IS NULL OR scheduled_at<=?) AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at DESC LIMIT 100")
