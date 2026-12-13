@@ -1,3 +1,4 @@
+import { queueNotificationEvent } from "./notifications.mjs";
 const GROUP_RANKS = ["member","verified","star_creator","creator","moderator","admin","admin_star_plus","owner"];
 const GROUP_RANK_SCORES = {member:10,verified:20,star_creator:30,creator:40,moderator:50,admin:60,admin_star_plus:70,owner:80};
 function normalizedRank(user) {
@@ -51,6 +52,8 @@ export async function handleMessengerRoute({ request, env, db, userId, consumeRa
     const id = crypto.randomUUID();
     await db.prepare("INSERT INTO messenger_invitations(id,sender_id,receiver_id,status,created_at,updated_at) VALUES(?,?,?,'pending',?,?)")
       .bind(id,userId,target.id,now,now).run();
+    const sender = await db.prepare("SELECT username FROM users WHERE id=?").bind(userId).first();
+    await queueNotificationEvent({db,crypto,senderId:userId,recipientId:target.id,title:"Neue Freundschaftsanfrage",message:(sender?.username||"Ein All-World-Nutzer")+" möchte sich mit dir verbinden.",payload:{type:"basic",channel:"default",priority:"high",event:"friend_request",invitationId:id,action:"open_invitations"}});
     return json(request, env, { invitation: { id, username: target.username, status: "pending", createdAt: now } }, 201);
   }
 
@@ -209,6 +212,12 @@ export async function handleMessengerRoute({ request, env, db, userId, consumeRa
       await db.prepare("INSERT INTO messenger_messages(id,conversation_id,sender_id,body,created_at) VALUES(?,?,?,?,?)")
         .bind(id,conversationId,userId,text,now).run();
       await db.prepare("UPDATE messenger_conversations SET updated_at=? WHERE id=?").bind(now,conversationId).run();
+      const sender = await db.prepare("SELECT username FROM users WHERE id=?").bind(userId).first();
+      const recipients = await db.prepare("SELECT user_id FROM messenger_participants WHERE conversation_id=? AND user_id<>?").bind(conversationId,userId).all();
+      const preview = text.length > 180 ? text.slice(0,177)+"..." : text;
+      for (const recipient of recipients.results||[]) {
+        await queueNotificationEvent({db,crypto,senderId:userId,recipientId:recipient.user_id,title:sender?.username||"Neue Nachricht",message:preview,payload:{type:"messaging",channel:"messages",priority:"high",event:"message",messageId:id,conversationId,senderId:userId,action:"open_chat"}});
+      }
       return json(request, env, { message: { id, senderId: userId, text, createdAt: now, mine: true } }, 201);
     }
   }
@@ -288,6 +297,8 @@ export async function handleMessengerRoute({ request, env, db, userId, consumeRa
     if (active) return json(request, env, { error: "In diesem Chat läuft bereits ein Anruf." }, 409);
     await db.prepare("INSERT INTO messenger_calls(id,conversation_id,caller_id,callee_id,media_type,status,offer_sdp,created_at,updated_at) VALUES(?,?,?,?,?,'ringing',?,?,?)")
       .bind(id,conversationId,userId,peer.user_id,mediaType,offerSdp,now,now).run();
+    const caller = await db.prepare("SELECT username FROM users WHERE id=?").bind(userId).first();
+    await queueNotificationEvent({db,crypto,senderId:userId,recipientId:peer.user_id,title:"Eingehender "+(mediaType==="video"?"Videoanruf":"Audioanruf"),message:(caller?.username||"Ein All-World-Nutzer")+" ruft dich an.",payload:{type:"call",channel:"calls",priority:"max",event:"incoming_call",callId:id,conversationId,callerId:userId,mediaType,ongoing:true,actions:[{label:"Annehmen",action:"accept_call"},{label:"Ablehnen",action:"decline_call"}]}});
     return json(request, env, { call: { id, status: "ringing", mediaType, peerUsername: peer.username } }, 201);
   }
 
