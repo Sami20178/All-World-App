@@ -781,7 +781,7 @@ async function handle(request, env) {
   let authStage = "route";
   const url = new URL(request.url);
   const path = url.pathname;
-  const authPath = path.startsWith("/api/auth/") || path.startsWith("/api/messenger/") || path === "/api/account" || path.startsWith("/api/account/") || path === "/api/health" || path === "/api/ready";
+  const authPath = path.startsWith("/api/auth/") || path.startsWith("/api/messenger/") || path.startsWith("/api/owner/") || path === "/api/account" || path.startsWith("/api/account/") || path === "/api/health" || path === "/api/ready";
   if (!authPath) return json(request, env, { error: "API-Endpunkt nicht gefunden." }, 404);
 
   if (request.method === "OPTIONS") {
@@ -815,6 +815,40 @@ async function handle(request, env) {
     authStage = "schema";
     await ensureSchema(env.AUTH_DB);
     const db = env.AUTH_DB;
+
+    if (request.method === "GET" && path === "/api/owner/overview") {
+      const required = await requireSession(request, env);
+      if (required.response) return required.response;
+      if (Number(required.session.user.account_number) !== 0) {
+        return json(request, env, { error: "Nur der Owner (Account ID 0) darf die globale Account-Übersicht öffnen." }, 403);
+      }
+      const now = Date.now();
+      const rows = await db.prepare(
+        "SELECT u.id,u.username,u.email,u.role,u.account_number,u.created_at," +
+        "(SELECT COUNT(*) FROM user_data d WHERE d.user_id=u.id) AS data_count," +
+        "(SELECT COUNT(*) FROM sessions s WHERE s.user_id=u.id AND s.expires_at>?) AS active_sessions," +
+        "(SELECT COUNT(*) FROM account_links l WHERE l.user_id=u.id OR l.linked_user_id=u.id) AS linked_accounts " +
+        "FROM users u ORDER BY u.account_number ASC,u.created_at ASC"
+      ).bind(now).all();
+      const accounts = (rows.results || []).map(row => ({
+        accountId: row.account_number === null || row.account_number === undefined ? null : Number(row.account_number),
+        username: row.username,
+        email: row.email || null,
+        role: String(row.role || "member"),
+        createdAt: row.created_at,
+        savedDataCount: Number(row.data_count || 0),
+        activeSessions: Number(row.active_sessions || 0),
+        linkedAccounts: Number(row.linked_accounts || 0)
+      }));
+      return json(request, env, {
+        stats: {
+          totalAccounts: accounts.length,
+          activeSessions: accounts.reduce((sum, item) => sum + item.activeSessions, 0),
+          savedDataRecords: accounts.reduce((sum, item) => sum + item.savedDataCount, 0)
+        },
+        accounts
+      });
+    }
 
     if (path.startsWith("/api/messenger/")) {
       const required = await requireSession(request, env);
