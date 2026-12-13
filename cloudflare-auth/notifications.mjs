@@ -44,9 +44,27 @@ export async function handleNotificationsRoute({request, env, db, session, consu
   }
 
   if (request.method === "GET" && path === "/api/notifications/inbox") {
-    const rows = await db.prepare("SELECT id,title,message,payload_json,scheduled_at,expires_at,status,created_at FROM notifications WHERE recipient_user_id=? AND (scheduled_at IS NULL OR scheduled_at<=?) AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at DESC LIMIT 100")
-      .bind(user.id,Date.now(),Date.now()).all();
+    const now = Date.now();
+    await db.prepare("UPDATE notifications SET status='queued' WHERE recipient_user_id=? AND status='scheduled' AND scheduled_at IS NOT NULL AND scheduled_at<=?")
+      .bind(user.id,now).run();
+    const rows = await db.prepare("SELECT id,title,message,payload_json,scheduled_at,expires_at,status,created_at FROM notifications WHERE recipient_user_id=? AND status='queued' AND (scheduled_at IS NULL OR scheduled_at<=?) AND (expires_at IS NULL OR expires_at>?) ORDER BY created_at ASC LIMIT 100")
+      .bind(user.id,now,now).all();
     return json(request,env,{notifications:(rows.results||[]).map(row=>({...row,payload:JSON.parse(row.payload_json)}))});
+  }
+
+  if (request.method === "POST" && path === "/api/notifications/ack") {
+    let body;
+    try { body = await readJson(request); } catch { return json(request,env,{error:"Ungültige Bestätigung."},400); }
+    const ids = Array.isArray(body.ids)
+      ? [...new Set(body.ids.filter(id=>typeof id==="string" && /^[A-Za-z0-9-]{1,80}$/.test(id)))].slice(0,100)
+      : [];
+    if (!ids.length) return json(request,env,{error:"Keine gültigen Benachrichtigungs-IDs."},400);
+    if (!(await consumeRateLimit(request,env,"notification-ack",user.id,120))) return json(request,env,{error:"Zu viele Bestätigungen. Bitte warte kurz."},429);
+    const statements = ids.map(id=>db.prepare("UPDATE notifications SET status='delivered',delivered_at=? WHERE id=? AND recipient_user_id=? AND status='queued'")
+      .bind(Date.now(),id,user.id));
+    const results = await db.batch(statements);
+    const delivered = results.reduce((sum,result)=>sum+Number(result.meta?.changes||0),0);
+    return json(request,env,{ok:true,delivered});
   }
 
   if (!canManage(user)) return json(request,env,{error:"Nur Owner (ID 0) und Admin (ID 1) dürfen die Benachrichtigungsverwaltung verwenden."},403);
