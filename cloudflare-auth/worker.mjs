@@ -9,9 +9,10 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DUMMY_HASH = "pbkdf2$100000$YWFhYWFhYWFhYWFhYWFhYQ$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 const SCHEMA = [
-  "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT NOT NULL, username_normalized TEXT NOT NULL UNIQUE, email TEXT, email_normalized TEXT, password_hash TEXT NOT NULL, created_at TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT NOT NULL, username_normalized TEXT NOT NULL UNIQUE, email TEXT, email_normalized TEXT, password_hash TEXT NOT NULL, created_at TEXT NOT NULL, account_number INTEGER UNIQUE)",
   "CREATE UNIQUE INDEX IF NOT EXISTS users_email_normalized_idx ON users(email_normalized) WHERE email_normalized IS NOT NULL",
   "CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS account_id_sequence (id INTEGER PRIMARY KEY CHECK(id=1), next_value INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id)",
   "CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at)",
   "CREATE TABLE IF NOT EXISTS account_links (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, linked_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT NOT NULL, PRIMARY KEY(user_id, linked_user_id), CHECK(user_id <> linked_user_id))",
@@ -140,6 +141,32 @@ async function ensureSchema(db) {
   } catch (error) {
     if (!String(error && error.message || error).toLowerCase().includes("duplicate column")) throw error;
   }
+  let addedAccountNumber = false;
+  try {
+    await db.prepare("ALTER TABLE users ADD COLUMN account_number INTEGER").run();
+    addedAccountNumber = true;
+  } catch (error) {
+    if (!String(error && error.message || error).toLowerCase().includes("duplicate column")) throw error;
+  }
+  if (addedAccountNumber) {
+    await db.prepare("UPDATE users SET account_number=CASE username_normalized WHEN 'sami' THEN 0 WHEN 'yassin' THEN 1 WHEN 'test' THEN 2 ELSE 3 + (SELECT COUNT(*) FROM users AS earlier WHERE earlier.username_normalized NOT IN ('sami','yassin','test') AND (earlier.created_at < users.created_at OR (earlier.created_at = users.created_at AND earlier.id < users.id))) END").run();
+    await db.prepare("UPDATE users SET role=CASE account_number WHEN 0 THEN 'owner' WHEN 1 THEN 'admin_star_plus' ELSE CASE WHEN role IN ('owner','admin_star_plus') THEN 'member' ELSE role END END").run();
+  }
+  await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS users_account_number_idx ON users(account_number)").run();
+  await db.prepare("INSERT OR IGNORE INTO account_id_sequence(id,next_value) SELECT 1, MAX(3, COALESCE(MAX(account_number)+1,3)) FROM users").run();
+  await db.prepare("UPDATE account_id_sequence SET next_value=MAX(next_value, (SELECT COALESCE(MAX(account_number)+1,3) FROM users)) WHERE id=1").run();
+}
+
+async function allocateAccountNumber(db, username) {
+  const normalized = String(username || "").trim().toLowerCase();
+  const reserved = normalized === "sami" ? 0 : normalized === "yassin" ? 1 : normalized === "test" ? 2 : null;
+  if (reserved !== null) {
+    const existing = await db.prepare("SELECT id FROM users WHERE account_number=?").bind(reserved).first();
+    if (!existing) return reserved;
+  }
+  const row = await db.prepare("UPDATE account_id_sequence SET next_value=next_value+1 WHERE id=1 RETURNING next_value-1 AS account_number").first();
+  if (!row || !Number.isInteger(Number(row.account_number))) throw new Error("account_id_allocation_failed");
+  return Number(row.account_number);
 }
 
 async function readJson(request) {
@@ -158,6 +185,7 @@ function publicUser(row) {
   if (!row) return null;
   return {
     id: row.id,
+    accountId: row.account_number === null || row.account_number === undefined ? null : Number(row.account_number),
     username: row.username,
     email: row.email || null,
     role: ["member","verified","star_creator","creator","moderator","admin","admin_star_plus","owner"].includes(String(row.role || "member").toLowerCase()) ? String(row.role || "member").toLowerCase() : "member",
@@ -230,7 +258,7 @@ async function currentSession(request, env) {
   if (!token) return null;
   const tokenHash = await sha256(token);
   const row = await env.AUTH_DB.prepare(
-    "SELECT s.token_hash, s.expires_at, u.id, u.username, u.email, u.email_normalized, u.password_hash, u.role, u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?"
+    "SELECT s.token_hash, s.expires_at, u.id, u.username, u.email, u.email_normalized, u.password_hash, u.role, u.account_number, u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?"
   ).bind(tokenHash).first();
   if (!row) return null;
   if (row.expires_at <= Date.now()) {
@@ -730,8 +758,10 @@ async function handleOAuthCallback(request, env, db, slug) {
         password_hash: await hashPassword(randomToken(48)),
         created_at: new Date().toISOString()
       };
-      await db.prepare("INSERT INTO users(id,username,username_normalized,email,email_normalized,password_hash,created_at) VALUES(?,?,?,?,?,?,?)")
-        .bind(user.id, user.username, user.username_normalized, user.email, user.email_normalized, user.password_hash, user.created_at).run();
+      user.account_number = await allocateAccountNumber(db, username);
+      user.role = user.account_number === 0 ? "owner" : user.account_number === 1 ? "admin_star_plus" : "member";
+      await db.prepare("INSERT INTO users(id,username,username_normalized,email,email_normalized,password_hash,created_at,account_number,role) VALUES(?,?,?,?,?,?,?,?,?)")
+        .bind(user.id, user.username, user.username_normalized, user.email, user.email_normalized, user.password_hash, user.created_at, user.account_number, user.role).run();
       try {
         await db.prepare("INSERT INTO oauth_identities(provider,provider_user_id,user_id,display_name,created_at) VALUES(?,?,?,?,?)")
           .bind(slug, providerUserIdText, user.id, displayName, user.created_at).run();
@@ -855,10 +885,12 @@ async function handle(request, env) {
         password_hash: await hashPassword(password),
         created_at: new Date().toISOString()
       };
+      user.account_number = await allocateAccountNumber(db, username);
+      user.role = user.account_number === 0 ? "owner" : user.account_number === 1 ? "admin_star_plus" : "member";
       authStage = "register.database_insert";
       try {
-        await db.prepare("INSERT INTO users(id,username,username_normalized,email,email_normalized,password_hash,created_at) VALUES(?,?,?,?,?,?,?)")
-          .bind(user.id, user.username, user.username_normalized, user.email, user.email_normalized, user.password_hash, user.created_at).run();
+        await db.prepare("INSERT INTO users(id,username,username_normalized,email,email_normalized,password_hash,created_at,account_number,role) VALUES(?,?,?,?,?,?,?,?,?)")
+          .bind(user.id, user.username, user.username_normalized, user.email, user.email_normalized, user.password_hash, user.created_at, user.account_number, user.role).run();
       } catch (error) {
         const message = String(error && error.message || "");
         if (message.includes("users.username_normalized")) return json(request, env, { error: "Dieser Benutzername ist bereits vergeben." }, 409);
@@ -894,7 +926,7 @@ async function handle(request, env) {
       authStage = "login.user_lookup";
       const normalized = identifier.toLowerCase();
       const user = await db.prepare(
-        "SELECT id,username,username_normalized,email,email_normalized,password_hash,role,created_at FROM users WHERE username_normalized=? OR email_normalized=? LIMIT 1"
+        "SELECT id,username,username_normalized,email,email_normalized,password_hash,role,account_number,created_at FROM users WHERE username_normalized=? OR email_normalized=? LIMIT 1"
       ).bind(normalized, normalized).first();
       authStage = "login.password_verify";
       const passwordOk = await verifyPassword(password, user ? user.password_hash : DUMMY_HASH);
@@ -921,7 +953,7 @@ async function handle(request, env) {
       if (required.response) return required.response;
       const current = required.session.user;
       const rows = await db.prepare(
-        "SELECT u.id,u.username,u.email,u.role,u.created_at FROM users u JOIN account_links l ON l.linked_user_id=u.id WHERE l.user_id=? ORDER BY u.username_normalized"
+        "SELECT u.id,u.username,u.email,u.role,u.account_number,u.created_at FROM users u JOIN account_links l ON l.linked_user_id=u.id WHERE l.user_id=? ORDER BY u.username_normalized"
       ).bind(current.id).all();
       const accounts = [publicUser(current), ...(rows.results || []).map(publicUser).filter(row => row.id !== current.id)];
       return json(request, env, { accounts });
